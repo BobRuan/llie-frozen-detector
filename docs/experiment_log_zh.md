@@ -20,7 +20,7 @@ ENGR 501 课程项目：暗光增强 + 冻结检测器。复现低光增强模�
 | 内容 | 放在哪 |
 |---|---|
 | 我们微调的 CIDNet（`weights/lis_ft/*/epoch_050.pth`） | Hugging Face 公开仓库 `BobRuan174/llie-frozen-detector` |
-| YOLA 在 LIS 上微调的权重（`weights/yola_lis_ft/tood_lis/epoch_24.pth`） | Hugging Face 私有仓库（YOLA 没有许可证，不公开发布）；也可以用下面的命令重训 |
+| YOLA 在 LIS 上微调的权重（`weights/yola_lis_ft/tood_lis/epoch_24.pth`） | Hugging Face 公开仓库 `BobRuan174/llie-yola-lis`（上游 YOLA 没写许可证，使用条款跟随原作者）；也可以用下面的命令重训 |
 | LIS、LOL-v2、HVI-CIDNet 官方权重、检测器、YOLA 官方权重 | 各自的原始来源 |
 
 ```bash
@@ -29,7 +29,7 @@ cd llie-frozen-detector
 bash envs/setup_envs.sh                  # 建 conda 环境 cidnet 和 yola（Linux；Windows 见下）
 conda activate cidnet
 python scripts/download_all.py           # 官方权重、我们的权重、检测器、LIS（约 4.4 GB）、LOL-v2（约 1 GB）
-python scripts/download_all.py --yola    # 需要做 YOLA 对比时再下（约 1 GB；私有仓库要先 huggingface-cli login）
+python scripts/download_all.py --yola    # 需要做 YOLA 对比时再下（约 1 GB）
 ```
 
 - `code/HVI-CIDNet` 和 `code/YOLA` 是 git 子模块，固定在开发时用的提交上。clone 时忘了 `--recurse-submodules` 的话，补一句 `git submodule update --init`。
