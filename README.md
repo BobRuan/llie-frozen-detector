@@ -1,19 +1,54 @@
 # Detection-Driven Low-Light Enhancement with a Frozen Detector
 
-Course project for ENGR 501 (Deep and Reinforcement Learning for Engineers), UBC Okanagan.
+**Zihan Ruan** · Self-defined project, ENGR 501 (Deep and Reinforcement Learning for Engineers), UBC Okanagan, 2026 Winter Term 1
 
 [**Pretrained weights (Hugging Face)**](https://huggingface.co/BobRuan174/llie-frozen-detector) ·
-[**Detailed experiment log (Chinese)**](docs/experiment_log_zh.md)
+[**Detailed experiment log (Chinese)**](docs/experiment_log_zh.md) ·
+[**License: MIT**](LICENSE)
 
-**In one sentence:** we fine-tune a low-light enhancement network (HVI-CIDNet) using a *frozen* object detector (YOLO11s)
-as part of the loss, so that an existing daytime detector works better at night **without retraining the detector and
-without any bounding boxes on dark images**.
+## Contents
 
-**In numbers** (LIS test set, 669 image pairs, mAP50): the detector scores 0.719 on normal-light images and drops to
-0.411 on dark ones. Off-the-shelf enhancement only reaches 0.466. Our enhancer reaches **0.625**, recovering about **70%**
-of the lost accuracy.
+- [Overview](#overview): objective, approach, key findings
+- [Results at a glance](#results-at-a-glance)
+- [1. Problem](#1-problem)
+- [2. Setting and data](#2-setting-and-data)
+- [3. Models and method](#3-models-and-method)
+- [4. Evaluation protocol](#4-evaluation-protocol)
+- [5. Detailed results](#5-detailed-results)
+- [6. Limitations](#6-limitations)
+- [7. How the project got here](#7-how-the-project-got-here)
+- [Installation](#installation) · [Data and weights](#data-and-weights) · [Usage](#usage) ·
+  [Where each number comes from](#where-each-number-comes-from) · [Repository structure](#repository-structure) ·
+  [References](#references)
 
-## Results
+## Overview
+
+**Objective.** An object detector trained on normal daytime images loses much of its accuracy at night. The goal of this
+project is to recover that accuracy **without retraining the detector and without any bounding-box labels for dark
+images**, by putting a low-light enhancement network in front of the detector and training only that network.
+
+**Approach.** We fine-tune the low-light enhancement network HVI-CIDNet (CVPR 2025) on paired dark and normal-light
+images. Besides the usual image loss, we use a *frozen* COCO-pretrained YOLO11s as part of the loss: the enhanced image
+and the paired normal-light image are both passed through the detector, and the enhancer is trained to make the
+detector's internal features for the two images match. The detector is never updated, and the exact same detector file
+is used at test time.
+
+**Key findings** (LIS test set, 669 image pairs, frozen YOLO11s, mAP50):
+
+1. **Better-looking is not better for detection.** The detector scores 0.719 on normal-light images and 0.411 on dark
+   ones. The off-the-shelf enhancer with the highest PSNR (17.52 dB) *lowers* mAP50 to 0.355, and gamma correction lowers
+   it to 0.219.
+2. **Our enhancer reaches 0.625**, recovering about **70%** of the accuracy lost in the dark (0.411 → 0.625).
+3. **Most of the gain comes from fine-tuning on the target data**; the detector-feature loss adds a further
+   **+0.031 mAP50** (95% CI [+0.021, +0.043]) over the same fine-tuning without it, while PSNR and SSIM stay the same.
+   Image metrics cannot see this improvement.
+4. **The gain is not specific to the detector used in training.** Two detectors never used in training (YOLOv8s and
+   the transformer-based RT-DETR-L) rank the methods in the same order, and λ = 10 beats λ = 0 for both.
+5. **Compared with a dedicated low-light detector (YOLA, NeurIPS 2024)**, our method is better than YOLA's official
+   weights (0.628 vs. at most 0.570 on the 7 shared classes). YOLA retrained on LIS *with box labels* is better (0.719);
+   we reach about 87% of that while keeping the original detector and using no labels.
+
+## Results at a glance
 
 All examples are from the LIS test set, which was not used for training.
 
@@ -38,13 +73,11 @@ images, the same number on 517, and fewer on 39 (like this one).</sub>
 
 ![mAP50 of the frozen YOLO11s for each input on the LIS test set](docs/figures/lis_map50.png)
 
-Full tables, significance tests, other detectors and the comparison with YOLA are in [section 4](#4-detailed-results).
-
-## 1. The problem: looking better is not detecting better
+## 1. Problem
 
 Low-light enhancement networks are trained to make a dark image *look like* its normal-light version, and they are
-scored with image metrics such as PSNR. A natural plan is to put one in front of a detector at night. We tried that on
-LIS and found that it often makes detection **worse**:
+scored with image metrics such as PSNR. A natural plan is to put one in front of a detector at night. On LIS this often
+makes detection **worse**:
 
 | Input to the frozen YOLO11s | PSNR ↑ | mAP50 ↑ |
 |---|---|---|
@@ -55,25 +88,57 @@ LIS and found that it often makes detection **worse**:
 
 The method with the highest PSNR detects worse than doing nothing. A likely reason: LIS images are extremely dark (mean
 brightness about 7/255), so brightening them also amplifies noise and shifts colours, and a detector trained on clean
-daytime COCO images is sensitive to those artefacts. Either way, image quality and detection accuracy are different
-targets.
+COCO images is sensitive to those artefacts. Either way, image quality and detection accuracy are different targets.
 
-## 2. The setting: keep the detector, change only the enhancer
+## 2. Setting and data
 
-We assume a practical constraint: a system already has one detector that works in daylight, and we do not want to
-retrain or replace it for night-time. So:
+**Engineering constraint.** A system already has one detector that works in daylight, and we do not want to retrain or
+replace it for night-time. Therefore:
 
-- The detector is **COCO-pretrained YOLO11s, frozen**. Its weights are never updated, and the exact same file is used for
-  evaluation.
+- The detector is **COCO-pretrained YOLO11s, frozen**. Its weights are never updated.
 - Only the enhancer (HVI-CIDNet) is trained.
-- Training data is **pairs of dark and normal-light images of the same scene** (LIS is shot from a tripod with short and
-  long exposure). No bounding boxes are used for training.
+- Training uses **pairs of dark and normal-light images of the same scene** and **no bounding boxes**. Boxes are used
+  only to evaluate.
 
-## 3. The idea: let the detector judge the enhancement
+**Dataset: LIS** (Low-light Instance Segmentation, Chen et al., IJCV 2023). Each scene is photographed from a tripod
+twice: once with a short exposure (the dark image) and once with a long exposure (the normal-light image), so the pair
+is pixel-aligned. Images are 1200 × 800 RGB. We use the official split:
 
-If the goal is "the detector should see the dark image the way it sees the daylight image", we can measure that
-directly. We pass both the enhanced image and its paired normal-light image through the frozen detector and compare
-the feature maps the detector actually uses to find objects. That distance is added to the usual image loss:
+| Split | Pairs | Boxes | Used for |
+|---|---|---|---|
+| Train | 1,561 | 7,455 | training the enhancer (images only, boxes unused) |
+| Test | 669 | 2,934 | all reported results |
+
+The 8 classes (bicycle, car, motorbike, bus, bottle, chair, dining table, TV monitor) are all COCO classes, so the
+COCO-pretrained detector can be evaluated on them directly. The class names in the official LIS annotation file are in
+the wrong order; the scripts correct them (`NAME_FIX` in [`scripts/run_pipeline_lis.py`](scripts/run_pipeline_lis.py)),
+verified with [`scripts/check_lis_classes.py`](scripts/check_lis_classes.py).
+
+## 3. Models and method
+
+### Models
+
+| Model | Role | Parameters | Trained here? |
+|---|---|---|---|
+| HVI-CIDNet (Yan et al., CVPR 2025) | the enhancer | 1.98 M | **yes**, fine-tuned from official `LOLv2_real/w_perc.pth` |
+| YOLO11s (Ultralytics, 2024), COCO-pretrained | detector used in the loss and for evaluation | 9.46 M | no (frozen) |
+| YOLOv8s (Ultralytics, 2023), COCO-pretrained | second detector, evaluation only | 11.17 M | no |
+| RT-DETR-L (Zhao et al., CVPR 2024), COCO-pretrained | transformer detector, evaluation only | 32.97 M | no |
+| YOLA with TOOD / YOLOv3 (Hong et al., NeurIPS 2024) | dedicated low-light detector, baseline | – | official weights; one copy fine-tuned on LIS for comparison |
+
+**HVI-CIDNet** is a small convolutional network for low-light enhancement. It converts the sRGB input into the HVI
+colour space proposed in the same paper (a hue–saturation plane plus an intensity channel, with a learnable function
+that suppresses colour noise in dark regions), processes the colour plane and the intensity channel in two U-Net-style
+branches that exchange information through *Lighten Cross-Attention* blocks, and converts the result back to sRGB.
+
+**YOLO11s** is a one-stage CNN detector. Its neck produces three feature maps at strides 8, 16 and 32 (P3/P4/P5, layers
+16, 19 and 22 of the model), and the detection head predicts boxes from these three maps. These are the features we
+compare.
+
+### Training loss
+
+If the goal is "the detector should see the dark image the way it sees the normal-light image", we can measure that
+directly with the detector itself:
 
 ```mermaid
 flowchart LR
@@ -90,21 +155,41 @@ flowchart LR
     I --> T
 ```
 
-- **Image loss:** the official HVI-CIDNet loss (L1 + SSIM + edge + VGG perceptual, in both RGB and HVI space). It keeps
-  the output looking like a natural image.
-- **Feature loss:** mean L1 distance between the YOLO11s features at layers 16/19/22, i.e. the three maps (P3/P4/P5)
-  that feed the detection head. Gradients flow *through* the frozen detector back into the enhancer.
-- **Why features and not a detection loss:** a detection loss would need ground-truth boxes. Matching features only
-  needs the normal-light image, which plays the role of the "answer key".
-- **λ** sets the balance. λ = 0 is the control: the same fine-tuning with the image loss only.
+For a dark image $x$, its normal-light pair $y$, the enhancer $E$ and the frozen detector features $\phi_l$
+($l \in \{P3, P4, P5\}$):
 
-The enhancer starts from the official `LOLv2_real/w_perc.pth` weights. Implementation:
-[`scripts/train_lis.py`](scripts/train_lis.py).
+$$
+\mathcal{L} = \mathcal{L}_{\text{img}}\big(E(x), y\big) + \lambda \cdot \frac{1}{3}\sum_{l} \big\lVert \phi_l(E(x)) - \phi_l(y) \big\rVert_1
+$$
 
-## 4. Detailed results
+- **Image loss** $\mathcal{L}_{\text{img}}$: the official HVI-CIDNet loss, computed in both RGB and HVI space:
+  L1 + 0.5 · SSIM loss + 50 · edge loss + 0.01 · VGG perceptual loss. It keeps the output looking like a natural image.
+- **Feature loss**: mean absolute difference between the detector's P3/P4/P5 features of the enhanced image and of the
+  normal-light image. Gradients flow *through* the frozen detector back into the enhancer; the detector's own weights
+  are never updated.
+- **Why features and not a detection loss:** a detection loss needs ground-truth boxes. Matching features only needs
+  the normal-light image, which plays the role of the "answer key".
+- **λ** sets the balance. λ = 0 is the control: identical fine-tuning with the image loss only. We trained λ = 0, 1
+  and 10.
 
-All numbers are on the official LIS test split (669 pairs, 8 classes), mAP50 at IoU 0.5, detector input size 1280.
-PSNR/SSIM are measured against the paired normal-light image. Raw outputs behind every number are in [`logs/`](logs).
+**Training settings** (identical for all λ): random 256 × 256 crops taken at the same position in both images, random
+horizontal and vertical flips; batch size 2; Adam, learning rate 1e-4 with cosine decay to 1e-6; 50 epochs (about
+39,000 iterations); seed 0. The final epoch is used; no checkpoint was selected on the test set. One run takes about
+2.8 hours on a 6 GB RTX 3060 Laptop GPU. Implementation: [`scripts/train_lis.py`](scripts/train_lis.py).
+
+## 4. Evaluation protocol
+
+- **Detection:** each input (dark, enhanced, or normal-light) is given to the detector at input size 1280 with
+  confidence threshold 0.001, keeping only the 8 LIS classes. AP50 is computed per class (IoU ≥ 0.5, greedy matching by
+  confidence, all-point interpolated precision–recall curve) and averaged over the 8 classes to give **mAP50**. This is
+  our own implementation ([`evaluate()` in `scripts/run_pipeline_darkdriving.py`](scripts/run_pipeline_darkdriving.py)),
+  identical for every method. **Recall** is reported at confidence ≥ 0.25.
+- **Image quality:** PSNR and SSIM of each output against its paired normal-light image, using the official
+  HVI-CIDNet `measure.py` functions.
+- **Confidence intervals:** paired bootstrap over the 669 test images (2,000 resamples), implemented in
+  [`scripts/eval_lis_robustness.py`](scripts/eval_lis_robustness.py).
+
+## 5. Detailed results
 
 ### Does it help?
 
@@ -119,11 +204,11 @@ PSNR/SSIM are measured against the paired normal-light image. Raw outputs behind
 | Dark + fine-tuned, λ = 1 | **21.50** | 0.524 | 0.616 | 0.602 |
 | Dark + fine-tuned, λ = 10 (**ours**) | 21.45 | 0.517 | **0.625** | **0.614** |
 
-Yes: 0.411 → 0.625, about 70% of the gap between dark and normal-light input.
+0.411 → 0.625 closes about 70% of the gap between dark and normal-light input.
 
 ### Where does the gain come from?
 
-The improvement has two separate parts, and the λ = 0 control lets us tell them apart:
+The improvement has two separate parts, and the λ = 0 control separates them:
 
 | Step | mAP50 | Gain | What it shows |
 |---|---|---|---|
@@ -133,7 +218,7 @@ The improvement has two separate parts, and the λ = 0 control lets us tell them
 
 Most of the gain comes from fine-tuning on the target data at all. The detector loss then adds +0.031, which closes
 about a quarter of the gap that image-only fine-tuning leaves. PSNR and SSIM barely change between λ = 0, 1 and 10, so
-the extra detection accuracy is invisible to image metrics. This is the point of section 1 seen from the other side.
+the extra detection accuracy is invisible to image metrics: [section 1](#1-problem) seen from the other side.
 
 ### Is the difference real or noise?
 
@@ -146,7 +231,8 @@ Paired bootstrap over the 669 test images (2,000 resamples), YOLO11s:
 | λ = 10 vs. λ = 1 | +0.009 | [+0.002, +0.017] |
 | λ = 0 vs. off-the-shelf CIDNet | +0.128 | [+0.101, +0.151] |
 
-All intervals exclude zero. They cover test-set sampling only; each setting was trained once (see Limitations).
+All intervals exclude zero. They cover test-set sampling only; each setting was trained once (see
+[Limitations](#6-limitations)).
 
 ### Is the enhancer just overfitting to YOLO11s?
 
@@ -181,11 +267,11 @@ detector, so the table states what each method is allowed to use:
 - Under the same conditions (no detector retraining, no boxes), ours is better than YOLA's official weights.
 - When YOLA is retrained on LIS with box labels it is better (0.719). Ours reaches about 87% of that while keeping the
   original detector and using no labels.
-- ExDark has no `tvmonitor` class, so the official YOLA weights are compared on the 7 shared classes. YOLA was fine-tuned
-  on LIS with its official config, changing only the dataset, the number of classes (12 → 8) and the batch size (4 → 2,
-  to fit 6 GB of GPU memory).
+- The official YOLA weights are trained on ExDark, which has no TV-monitor class, so they are compared on the 7 shared
+  classes. YOLA was fine-tuned on LIS with its official config, changing only the dataset, the number of classes
+  (12 → 8) and the batch size (4 → 2, to fit 6 GB of GPU memory).
 
-## 5. Limitations
+## 6. Limitations
 
 - **One run per setting.** The confidence intervals cover test-set sampling, not training randomness (different seeds).
 - **λ was chosen by looking at test results.** Only 0, 1 and 10 were tried; a held-out validation split would be the
@@ -193,8 +279,10 @@ detector, so the table states what each method is allowed to use:
 - **One dataset.** LIS contains mostly static indoor and outdoor scenes. We have not shown the result on other data.
 - **Needs paired data.** The feature loss needs a normal-light image of the same scene, which is easy with a tripod but
   not available for every application.
+- **Extra cost at test time.** The enhancer adds about 2 M parameters and one extra network pass in front of the
+  detector.
 
-## 6. How the project got here
+## 7. How the project got here
 
 1. **Reproduced HVI-CIDNet** on LOL-v2-Real. The official weights match the official numbers to within 0.001 dB PSNR
    (table below), so the starting point is trustworthy.
@@ -202,40 +290,65 @@ detector, so the table states what each method is allowed to use:
    detection worse there too, but those datasets were a poor fit: cars are tiny, oncoming headlights wash out whole
    vehicles, and BDD100K's day and night images are not paired, so the feature loss could not be used.
 3. **Moved to LIS**, which has pixel-aligned dark/normal pairs and box labels for evaluation, and confirmed the problem on
-   the full test set (section 1).
+   the full test set ([section 1](#1-problem)).
 4. **Trained with the frozen-detector loss**, then checked significance, other detectors, and a dedicated low-light
-   detector (section 4).
+   detector ([section 5](#5-detailed-results)).
 
-Details and the abandoned directions are in the [experiment log](docs/experiment_log_zh.md).
+Details and the abandoned directions are in the [experiment log](docs/experiment_log_zh.md) (Chinese).
 
-### Reproduction of HVI-CIDNet
+### Reproduction of HVI-CIDNet (LOL-v2-Real test set, 100 images)
 
-| Weights | GT-mean | Official PSNR / SSIM / LPIPS | Ours |
+| Weights | GT-mean correction | Official PSNR / SSIM / LPIPS | Ours |
 |---|---|---|---|
 | `LOLv2_real/w_perc.pth` | yes | 28.1387 / 0.8920 / 0.1008 | 28.1397 / 0.8920 / 0.1007 |
 | `LOLv2_real/best_PSNR.pth` | no | 23.9040 / 0.8656 / 0.1219 | 23.9044 / 0.8656 / 0.1219 |
 | `LOLv2_real/best_SSIM.pth` | no | 23.8975 / 0.8705 / 0.1185 | 23.8975 / 0.8705 / 0.1185 |
 
+"GT-mean correction" rescales the output to the ground truth's mean brightness before scoring (`measure.py
+--use_GT_mean`), as in the official evaluation; it raises PSNR by about 4 dB.
+
 ## Installation
 
-Two conda environments: `cidnet` for everything in the main pipeline, and `yola` (adds MMDetection 3.3) for the YOLA
-baseline. Tested with Python 3.8, PyTorch 2.0.1 and CUDA 11.8.
+Requirements: an NVIDIA GPU (training needs about 5 GB of memory), conda, and a driver that supports CUDA 11.8.
+Developed and tested on Windows 10 with Python 3.8, PyTorch 2.0.1 and CUDA 11.8; exact package versions are in
+[`logs/env_versions.txt`](logs/env_versions.txt).
 
 ```bash
 git clone --recurse-submodules https://github.com/BobRuan/llie-frozen-detector.git
 cd llie-frozen-detector
-bash envs/setup_envs.sh          # Linux; creates both environments
 ```
 
-On Windows, follow the commands at the top of [`envs/requirements-cidnet.txt`](envs/requirements-cidnet.txt) and
-[`envs/requirements-yola.txt`](envs/requirements-yola.txt). If you cloned without `--recurse-submodules`, run
-`git submodule update --init`.
+If you cloned without `--recurse-submodules`, run `git submodule update --init`.
 
-## Data and pretrained weights
+**Main environment `cidnet`** (everything except the YOLA baseline):
+
+```bash
+conda create -y -n cidnet python=3.8
+conda activate cidnet
+pip install torch==2.0.1 torchvision==0.15.2 --index-url https://download.pytorch.org/whl/cu118
+pip install -r envs/requirements-cidnet.txt
+```
+
+**Baseline environment `yola`** (only for the YOLA comparison; adds MMDetection 3.3):
+
+```bash
+conda create -y -n yola --clone cidnet
+conda activate yola
+pip install mmengine==0.10.4
+pip install mmcv==2.1.0 -f https://download.openmmlab.com/mmcv/dist/cu118/torch2.0.0/index.html
+pip install -r envs/requirements-yola.txt
+```
+
+On Linux, `bash envs/setup_envs.sh` runs both blocks above.
+
+## Data and weights
+
+Datasets and weights are not stored in this repository. One script downloads everything into `data/` and `weights/`
+(files that already exist are skipped):
 
 ```bash
 conda activate cidnet
-python scripts/download_all.py           # official weights, our weights, detectors, LIS (~4.4 GB), LOL-v2 (~1 GB)
+python scripts/download_all.py           # official CIDNet weights, our weights, detectors, LIS (~4.4 GB), LOL-v2 (~1 GB)
 python scripts/download_all.py --yola    # additionally, YOLA weights (official and fine-tuned on LIS)
 ```
 
@@ -246,57 +359,93 @@ python scripts/download_all.py --yola    # additionally, YOLA weights (official 
 | YOLO11s, YOLOv8s, RT-DETR-L | Ultralytics releases (COCO-pretrained) |
 | YOLA official weights | [MingboHong/YOLA](https://github.com/MingboHong/YOLA) Google Drive links |
 | YOLA fine-tuned on LIS | [BobRuan174/llie-yola-lis](https://huggingface.co/BobRuan174/llie-yola-lis), or reproduce with `scripts/train_yola_lis.py` |
-| LIS | [Linwei-Chen/LIS](https://github.com/Linwei-Chen/LIS) |
-| LOL-v2 | Google Drive mirror provided by Retinexformer |
-
-The class names in the official LIS annotation file are in the wrong order; the scripts correct them (`NAME_FIX` in
-[`scripts/run_pipeline_lis.py`](scripts/run_pipeline_lis.py)), verified with [`scripts/check_lis_classes.py`](scripts/check_lis_classes.py).
+| LIS | [Linwei-Chen/LIS](https://github.com/Linwei-Chen/LIS) (official Google Drive) |
+| LOL-v2 | Google Drive mirror provided by [Retinexformer](https://github.com/caiyuanhao1998/Retinexformer) |
 
 ## Usage
 
-**Evaluate the pretrained weights** (reproduces the tables in section 4):
+All commands run from the repository root in the `cidnet` environment unless noted.
+
+**1. Enhance your own images** with the trained model:
 
 ```bash
+python scripts/infer_folder.py --input <folder of dark images> --output <output folder> \
+    --weight weights/lis_ft/yolo_feat_w10/epoch_050.pth
+```
+
+**2. Reproduce all results without training** (uses the downloaded weights; about half an hour on a 6 GB laptop GPU,
+mostly enhancement at about 0.4 s per image per model):
+
+```bash
+# Table "Does it help?": all baselines + our three models, frozen YOLO11s
 python scripts/run_pipeline_lis.py --data data/LIS/test --out outputs/lis_test \
     --weights ft_image_only=weights/lis_ft/image_only/epoch_050.pth \
               ft_yolo_feat=weights/lis_ft/yolo_feat/epoch_050.pth \
               ft_yolo_feat_w10=weights/lis_ft/yolo_feat_w10/epoch_050.pth
+# Bootstrap confidence intervals + YOLOv8s and RT-DETR-L (reuses the enhanced images from the previous step)
 python scripts/eval_lis_robustness.py
+# Figures in "Results at a glance"
 python scripts/make_readme_figures.py --triplet_ids 139 359 1519 3461 3369 \
-    --ids 379 3787 183 1639 3831 3209    # the figures in the Results section
+    --ids 379 3787 183 1639 3831 3209
 ```
 
-**Train** (about 3 hours per run on a 6 GB RTX 3060 Laptop GPU):
+Each run writes a `.log` and a `.json` with all numbers to `logs/`.
+
+**3. Train the enhancer** (about 2.8 hours per run on a 6 GB RTX 3060 Laptop GPU):
 
 ```bash
-python scripts/train_lis.py --name image_only    --yolo_weight 0
-python scripts/train_lis.py --name yolo_feat     --yolo_weight 1
-python scripts/train_lis.py --name yolo_feat_w10 --yolo_weight 10
+python scripts/train_lis.py --name image_only    --yolo_weight 0    # control, λ = 0
+python scripts/train_lis.py --name yolo_feat     --yolo_weight 1    # λ = 1
+python scripts/train_lis.py --name yolo_feat_w10 --yolo_weight 10   # λ = 10 (ours)
 ```
 
-Add `--resume` to continue an interrupted run. Settings: batch size 2, crop 256, Adam, learning rate 1e-4 with cosine
-decay to 1e-6, 50 epochs, seed 0. The final epoch is used; no checkpoint was selected on the test set.
+Weights are saved to `weights/lis_ft/<name>/`. Add `--resume` to continue an interrupted run; `--batch` can be raised
+on a larger GPU. Then rerun step 2.
 
-**Reproduce HVI-CIDNet on LOL-v2-Real:** `python scripts/reproduce_lolv2_real.py`
-
-**YOLA baseline** (in the `yola` environment):
+**4. Reproduce HVI-CIDNet on LOL-v2-Real** (about 2 minutes):
 
 ```bash
-python scripts/run_yola_lis.py --checkpoint weights/yola/tood_exdark/753.pth
-python scripts/train_yola_lis.py --batch 2
+python scripts/reproduce_lolv2_real.py
+```
+
+**5. YOLA baseline** (in the `yola` environment):
+
+```bash
+conda activate yola
+python scripts/run_yola_lis.py --checkpoint weights/yola/tood_exdark/753.pth                 # official weights, input 608
+python scripts/run_yola_lis.py --checkpoint weights/yola/tood_exdark/753.pth --scale 1280    # official weights, input 1280
+python scripts/run_yola_lis.py --checkpoint weights/yola/yolov3_exdark/727.pth \
+    --config code/YOLA/configs/yolov3/yolov3_yola_exdark.py                                  # YOLOv3 variant
+python scripts/train_yola_lis.py --batch 2                                                   # fine-tune on LIS (~1.3 h)
 python scripts/run_yola_lis.py --config scripts/yola_configs/tood_yola_lis.py \
-    --checkpoint weights/yola_lis_ft/tood_lis/epoch_24.pth
+    --checkpoint weights/yola_lis_ft/tood_lis/epoch_24.pth                                   # fine-tuned weights
 ```
 
-**Enhance your own images:**
-`python scripts/infer_folder.py --input <folder> --output <folder> --weight weights/lis_ft/yolo_feat_w10/epoch_050.pth`
+## Where each number comes from
+
+Every number in this README is in a result file under [`logs/`](logs):
+
+| README content | Result file |
+|---|---|
+| Sections 1 and 5 (YOLO11s tables): baselines, λ = 0 and 1 | `pipeline_lis_20261014_132848.json` |
+| Sections 1 and 5: λ = 10 | `pipeline_lis_20261016_034536.json` |
+| Confidence intervals, YOLOv8s and RT-DETR-L | `robustness_lis_20261025_133621.json` |
+| YOLA, official TOOD weights, input 608 / 1280 | `yola_lis_dark_20261015_064729.json` / `yola_lis_dark_20261015_064832.json` |
+| YOLA, official YOLOv3 weights | `yola_lis_dark_20261015_065011.json` |
+| YOLA fine-tuned on LIS | `yola_lis_dark_20261016_065756.json` |
+| Training curves | `train_lis_image_only_*.log`, `train_lis_yolo_feat_*.log`, `train_lis_yolo_feat_w10_*.log`, `train_yola_lis_tood.log` |
+| HVI-CIDNet reproduction on LOL-v2-Real | `repro_lolv2_real_results.json` |
+| Software versions | `env_versions.txt` |
+
+The remaining logs are from the exploration phase (DarkDriving, BDD100K, LIS samples) described in
+[section 7](#7-how-the-project-got-here).
 
 ## Repository structure
 
 ```
 code/HVI-CIDNet/      official HVI-CIDNet (git submodule, unmodified)
 code/YOLA/            official YOLA (git submodule, unmodified)
-scripts/              all project code: training, evaluation, data download, figures
+scripts/              all project code (see below)
 scripts/yola_configs/ YOLA config for LIS (inherits the official ExDark config)
 envs/                 environment files and setup script
 logs/                 raw logs and result JSON files behind every number in this README
@@ -304,14 +453,37 @@ docs/                 figures and the detailed experiment log
 data/ weights/ outputs/   created by the scripts, not tracked
 ```
 
-## Acknowledgements
+| Script | Purpose |
+|---|---|
+| `train_lis.py` | fine-tune HVI-CIDNet with the image loss + frozen-detector feature loss |
+| `run_pipeline_lis.py` | enhance the LIS test set with every method, compute PSNR/SSIM and YOLO11s mAP50 |
+| `eval_lis_robustness.py` | bootstrap confidence intervals and evaluation with YOLOv8s / RT-DETR-L |
+| `infer_folder.py` | enhance a folder of images (tiled for large images) |
+| `reproduce_lolv2_real.py`, `check_infer_matches_official.py` | reproduce the official HVI-CIDNet results; check our inference code matches theirs |
+| `run_yola_lis.py`, `train_yola_lis.py` | YOLA baseline: evaluate and fine-tune on LIS |
+| `download_all.py`, `fetch_lis_full.py`, `make_lis_coco.py`, `check_lis_classes.py` | download data and weights; convert and check LIS annotations |
+| `make_readme_figures.py`, `make_lis_gallery.py`, `make_comparison.py` | figures |
+| `upload_to_hf.py` | publish trained weights to Hugging Face |
+| `run_pipeline_darkdriving.py`, `run_pipeline_bdd100k.py`, `fetch_*_sample.py`, `fetch_lis_sample.py` | exploration phase on driving data and LIS samples; `run_pipeline_darkdriving.py` also holds the shared mAP50 evaluation code |
 
-This project builds on the following work; please cite the original papers if you use this code.
+## References
 
-- HVI-CIDNet — *HVI: A New Color Space for Low-light Image Enhancement*, CVPR 2025. [code](https://github.com/Fediory/HVI-CIDNet) (MIT License)
-- LIS — Chen et al., *Instance Segmentation in the Dark*, IJCV 2023. [dataset](https://github.com/Linwei-Chen/LIS)
-- YOLA — Hong et al., *You Only Look Around: Learning Illumination-Invariant Feature for Low-light Object Detection*, NeurIPS 2024. [code](https://github.com/MingboHong/YOLA)
-- [Ultralytics](https://github.com/ultralytics/ultralytics) (YOLO11, YOLOv8, RT-DETR) and [MMDetection](https://github.com/open-mmlab/mmdetection)
+1. Q. Yan et al. *HVI: A New Color Space for Low-light Image Enhancement.* CVPR 2025.
+   [Code](https://github.com/Fediory/HVI-CIDNet) (MIT License).
+2. L. Chen et al. *Instance Segmentation in the Dark.* International Journal of Computer Vision, 2023.
+   [Dataset](https://github.com/Linwei-Chen/LIS).
+3. M. Hong et al. *You Only Look Around: Learning Illumination-Invariant Feature for Low-light Object Detection.*
+   NeurIPS 2024. [Code](https://github.com/MingboHong/YOLA).
+4. G. Jocher and J. Qiu. *Ultralytics YOLO11*, 2024; G. Jocher et al. *Ultralytics YOLOv8*, 2023.
+   [Code](https://github.com/ultralytics/ultralytics).
+5. Y. Zhao et al. *DETRs Beat YOLOs on Real-time Object Detection* (RT-DETR). CVPR 2024.
+6. C. Feng et al. *TOOD: Task-aligned One-stage Object Detection.* ICCV 2021.
+7. W. Yang et al. *Sparse Gradient Regularized Deep Retinex Network for Robust Low-Light Image Enhancement* (LOL-v2).
+   IEEE Transactions on Image Processing, 2021.
+8. Y. P. Loh and C. S. Chan. *Getting to Know Low-light Images with the Exclusively Dark Dataset* (ExDark). Computer
+   Vision and Image Understanding, 2019.
+9. T.-Y. Lin et al. *Microsoft COCO: Common Objects in Context.* ECCV 2014.
+10. K. Chen et al. *MMDetection: Open MMLab Detection Toolbox and Benchmark.* arXiv:1906.07155, 2019.
 
 ## License
 
