@@ -1,13 +1,5 @@
 # Detection-Driven Low-Light Enhancement with a Frozen Detector
 
-**Zihan Ruan** · Self-defined project, ENGR 501 (Deep and Reinforcement Learning for Engineers), UBC Okanagan, 2026 Winter Term 1
-
-[**Project report (PDF, IEEE format)**](ENGR_501_Project_Report_in_IEEE-2.pdf) ·
-[**Slides**](Detection-Driven%20Low-Light%20Enhancement%20with%20a%20Frozen%20Detector.pptx) ·
-[**Pretrained weights (Hugging Face)**](https://huggingface.co/BobRuan174/llie-frozen-detector) ·
-[**Detailed experiment log (Chinese)**](docs/experiment_log_zh.md) ·
-[**License: MIT**](LICENSE)
-
 ## Contents
 
 - [Overview](#overview): objective, approach, key findings
@@ -316,22 +308,7 @@ detector, so the table states what each method is allowed to use:
   classes. YOLA was fine-tuned on LIS for 24 epochs with its official config, changing only the dataset, the number
   of classes (12 → 8, classification layer re-initialised) and the batch size (4 → 2, to fit 6 GB of GPU memory).
 
-## 6. Limitations
-
-- **One run per setting.** The confidence intervals cover test-set sampling, not training randomness (different seeds).
-- **λ was chosen by looking at test results.** Only 0, 1 and 10 were tried; a held-out validation split would be the
-  stricter protocol.
-- **One dataset.** LIS contains mostly static indoor and outdoor scenes. We have not shown the result on other data.
-- **Needs paired data.** The feature loss needs a normal-light image of the same scene, which is easy with a tripod but
-  not available for every application.
-- **Extra cost at test time.** The enhancer adds about 2 M parameters and one extra network pass in front of the
-  detector.
-- **The YOLA comparison is not one-variable.** The fine-tuned YOLA differs from our pipeline in detector, input size
-  and supervision at the same time.
-- **Not every image improves.** Against image-only fine-tuning, λ = 10 finds more objects on 113 test images, the same
-  number on 517 and fewer on 39.
-
-## 7. How the project got here
+## 6. How the project got here
 
 1. **Reproduced HVI-CIDNet** on LOL-v2-Real. The official weights match the official numbers to within 0.001 dB PSNR
    (table below), so the starting point is trustworthy.
