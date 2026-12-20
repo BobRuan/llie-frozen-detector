@@ -9,8 +9,7 @@
 - [3. Models and method](#3-models-and-method)
 - [4. Evaluation protocol](#4-evaluation-protocol)
 - [5. Detailed results](#5-detailed-results)
-- [6. Limitations](#6-limitations)
-- [7. How the project got here](#7-how-the-project-got-here)
+- [6. How the project got here](#6-how-the-project-got-here)
 - [Installation](#installation) · [Data and weights](#data-and-weights) · [Usage](#usage) ·
   [Where each number comes from](#where-each-number-comes-from) · [Repository structure](#repository-structure) ·
   [References](#references)
