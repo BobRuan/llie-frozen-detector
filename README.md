@@ -149,22 +149,23 @@ compare.
 If the goal is "the detector should see the dark image the way it sees the normal-light image", we can measure that
 directly with the detector itself:
 
-![Training and inference with a frozen YOLO11s detector](framework.png)
+![Training and inference with a frozen YOLO11s detector](docs/figures/framework.png)
+
 <sub>(a) Training: the enhanced image and the paired normal-light image go through the same frozen YOLO11s backbone and
 neck (shared weights). The mean absolute errors at P3, P4 and P5 are averaged and multiplied by λ; the reference
 features are detached, and only HVI-CIDNet is updated. (b) Inference: YOLO11s runs its full detection pipeline on the
 enhanced image; no normal-light reference is needed. Editable source:
-[`framework.drawio.svg`](framework.drawio.svg) (draw.io).</sub>
+[`docs/figures/framework.drawio.svg`](docs/figures/framework.drawio.svg) (draw.io).</sub>
 
-For a dark image $x$, its normal-light pair $y$, the enhancer $E_\theta$, $\hat{x} = E_\theta(x)$ and the frozen
-detector features $\phi_\ell$ ($\ell \in \{P3, P4, P5\}$):
+Notation: $x$ is the dark image, $y$ its normal-light pair, $E_\theta$ the enhancer and $E_\theta(x)$ the enhanced
+image; $\phi_\ell$ is the frozen detector's feature map at level $\ell$, one of P3, P4 and P5.
 
-$$
-\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{img}}(\hat{x}, y) + \lambda \cdot \frac{1}{3}\sum_{\ell} \operatorname{MAE}\big(\phi_\ell(\operatorname{clip}(\hat{x}, 0, 1)),\ \operatorname{sg}[\phi_\ell(y)]\big)
-$$
+```math
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{img}}\big(E_\theta(x),\, y\big) + \lambda \cdot \frac{1}{3}\sum_{\ell \in \{P3,\,P4,\,P5\}} \mathrm{MAE}\Big(\phi_\ell\big(\mathrm{clip}(E_\theta(x), 0, 1)\big),\ \mathrm{sg}\big[\phi_\ell(y)\big]\Big)
+```
 
 - **Image loss** $\mathcal{L}_{\text{img}}$: the official HVI-CIDNet loss, computed with equal weight in RGB and in HVI
-  space, with $D(a,b)$ = L1 + 0.5 · SSIM loss + 50 · edge (Laplacian-residual) loss + 0.01 · VGG-19 perceptual loss. It
+  space, each as L1 + 0.5 · SSIM loss + 50 · edge (Laplacian-residual) loss + 0.01 · VGG-19 perceptual loss. It
   keeps the output looking like a natural image.
 - **Feature loss**: mean absolute difference between the detector's P3/P4/P5 features of the enhanced image (clipped to
   [0, 1]) and of the normal-light image. Each level is averaged over its own channels and positions first, so the three
@@ -500,9 +501,8 @@ scripts/              all project code (see below)
 scripts/yola_configs/ YOLA config for LIS (inherits the official ExDark config)
 envs/                 environment files and setup script
 logs/                 raw logs and result JSON files behind every number in this README
-docs/                 figures and the detailed experiment log
+docs/                 figures (incl. the method figure framework.png and its draw.io source) and the experiment log
 figure2_originals/    source images and λ = 10 detections (detections_lambda10.json) for Fig. 2 of the report
-framework.png         method figure (Fig. 1 of the report); framework.drawio.svg is the editable draw.io source
 ENGR_501_Project_Report_in_IEEE-2.pdf                                 final project report (IEEE format, 8 pages)
 Detection-Driven Low-Light Enhancement with a Frozen Detector.pptx    presentation slides
 data/ weights/ outputs/   created by the scripts, not tracked
